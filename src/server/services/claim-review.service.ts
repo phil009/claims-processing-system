@@ -57,6 +57,13 @@ export interface ClaimReviewDto {
   /** Fixed at approval. Null before. */
   approvedAmountMinor: string | null;
   blockers: { code: ApprovalBlocker; message: string }[];
+  /** Exists once the claim is approved. */
+  payout: {
+    status: "PENDING" | "ACCEPTED" | "SUCCEEDED" | "FAILED";
+    attempts: number;
+    lastError: string | null;
+    confirmedAt: string | null;
+  } | null;
 }
 
 type PolicyForAssessment = Awaited<ReturnType<Repositories["policies"]["findForAssessment"]>>;
@@ -103,9 +110,10 @@ export function createClaimReviewService(deps: { repos: Repositories; uow: UnitO
     // First, so the state machine's answer comes before anything about the amount.
     await transitionClaim(tx, claim, { to: "APPROVED", actor, reason, at });
 
-    const { blockers, payableMinor } = assess(claim, await loadPolicy(tx, claim));
+    const policy = await loadPolicy(tx, claim);
+    const { blockers, payableMinor } = assess(claim, policy);
     if (blockers[0]) throw new ConflictError(BLOCKER_MESSAGES[blockers[0]]);
-    if (payableMinor === null || payableMinor.toString() !== change.amountMinor) {
+    if (!policy || payableMinor === null || payableMinor.toString() !== change.amountMinor) {
       throw new ConflictError("The amount payable has changed. Refresh the page and check it again.");
     }
     await tx.claims.update(
@@ -119,6 +127,20 @@ export function createClaimReviewService(deps: { repos: Repositories; uow: UnitO
       entityId: claim.id,
       after: { amountMinor: payableMinor.toString() },
     });
+    // Saved with the approval, so an approved claim always has a payout waiting to be sent.
+    await tx.payouts.create({
+      claimId: claim.id,
+      policyId: policy.id,
+      amountMinor: payableMinor,
+      currency: policy.currency,
+    });
+    await tx.audit.append({
+      actor,
+      action: "payout.created",
+      entityType: "claim",
+      entityId: claim.id,
+      after: { amountMinor: payableMinor.toString(), currency: policy.currency },
+    });
   }
 
   return {
@@ -127,7 +149,8 @@ export function createClaimReviewService(deps: { repos: Repositories; uow: UnitO
       const claim = await repos.claims.findByIdInScope(claimScopeFor(actor), claimId);
       if (!claim) throw new NotFoundError("Claim");
       const policy = await loadPolicy(repos, claim);
-      return toDto(claim, policy, assess(claim, policy));
+      const payout = await repos.payouts.findByClaimId(claimId);
+      return toDto(claim, policy, assess(claim, policy), payout);
     },
 
     /**
@@ -197,6 +220,7 @@ function toDto(
   claim: ClaimSummaryRecord,
   policy: PolicyForAssessment | null,
   assessment: Assessment,
+  payout: Awaited<ReturnType<Repositories["payouts"]["findByClaimId"]>>,
 ): ClaimReviewDto {
   const s = policy?.settlement;
   return {
@@ -238,6 +262,12 @@ function toDto(
     payableMinor: assessment.payableMinor?.toString() ?? null,
     approvedAmountMinor: claim.approvedAmountMinor?.toString() ?? null,
     blockers: assessment.blockers.map((code) => ({ code, message: BLOCKER_MESSAGES[code] })),
+    payout: payout && {
+      status: payout.status,
+      attempts: payout.attempts,
+      lastError: payout.lastError,
+      confirmedAt: payout.confirmedAt?.toISOString() ?? null,
+    },
   };
 }
 

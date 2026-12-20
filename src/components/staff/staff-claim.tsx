@@ -14,6 +14,7 @@ import { StatusBadge } from "../status-badge";
 import { ActionForm } from "./action-form";
 import { BeneficiariesCard, PolicyCard } from "./benefit-card";
 import { DocumentViewer } from "./document-viewer";
+import { PaymentCard } from "./payment-card";
 
 /** Loads a claim for a staff page. One outside the person's scope is "not found", like one that never was. */
 export async function loadStaffClaim(actor: UserActor, params: Promise<{ id: string }>) {
@@ -78,6 +79,7 @@ export function StaffClaim({ claim, review, back, canConfirm = false, actions }:
         </div>
         <div className="min-w-0 space-y-5">
           {actions}
+          <PaymentCard claimId={claim.id} review={review} />
           {(claim.status === "REJECTED" || claim.status === "PAID") && (
             <Card title="Close">
               <ActionForm

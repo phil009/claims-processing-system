@@ -1,6 +1,7 @@
 import type { AnnuityDirectory, AnnuityPolicyDetails } from "@/server/annuity/directory";
 import type { Dependencies } from "@/server/container";
 import { createLogger } from "@/server/logger";
+import { createMockPaymentGateway } from "@/server/payments/mock-gateway";
 import type { FileStorage } from "@/server/storage/file-storage";
 import { testDb } from "./db";
 
@@ -40,8 +41,10 @@ export function fakeDependencies(overrides: Partial<Dependencies> = {}): Depende
     prisma: testDb(),
     storage: new FakeStorage(),
     directory: new FakeDirectory(),
+    payments: createMockPaymentGateway({ prisma: testDb(), mode: "normal", deliver: () => {} }),
     logger: createLogger({ level: "silent" }),
     clock: () => NOW,
+    sleep: async () => {},
     ...overrides,
   };
 }

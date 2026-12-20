@@ -31,7 +31,7 @@ export async function resetDb() {
     db.$executeRawUnsafe("SET LOCAL session_replication_role = replica"),
     db.$executeRawUnsafe(`
       TRUNCATE TABLE
-        audit_log, notifications, payment_webhook_events, payouts, info_requests,
+        audit_log, notifications, payment_webhook_events, mock_payments, payouts, info_requests,
         claim_status_history, claim_documents, claims, death_settlements, annuity_events, beneficiaries, policies, customers, users
       RESTART IDENTITY CASCADE
     `),

@@ -3,7 +3,7 @@
  *
  * Staff and claimant accounts (Supabase auth + application users), policyholders,
  * policies covering every coverage-rule case, two annuities with a reported death, beneficiaries, and claims in every status with a
- * consistent status history. Documents, payouts, notifications and audit entries are added by the
+ * consistent status history. Documents, notifications and audit entries are added by the
  * phases that introduce them.
  *
  * Every name, policy number and email here is invented. The `.test` TLD is reserved and never
@@ -93,7 +93,7 @@ async function resetApplicationData() {
     // The audit log is append-only via trigger; bypass triggers for this reset only.
     prisma.$executeRawUnsafe("SET LOCAL session_replication_role = replica"),
     prisma.$executeRawUnsafe(`
-      TRUNCATE TABLE audit_log, notifications, payment_webhook_events, payouts, info_requests,
+      TRUNCATE TABLE audit_log, notifications, payment_webhook_events, mock_payments, payouts, info_requests,
         claim_status_history, claim_documents, claims, death_settlements, annuity_events, beneficiaries, policies, customers, users
       RESTART IDENTITY CASCADE`),
   ]);
@@ -444,6 +444,9 @@ async function main() {
           where: { policyId: policies[c.policy]!, fullName: c.claimant.fullName },
         })
       : null;
+    const amountMinor = beneficiary && (benefits[c.policy]! * BigInt(beneficiary.shareBps)) / 10_000n;
+    const approved = c.steps.find((s) => s.to === "APPROVED");
+    const paid = c.steps.find((s) => s.to === "PAID");
     const question = last.to === "MORE_INFO_NEEDED" ? last : null;
     await prisma.claim.create({
       data: {
@@ -451,7 +454,27 @@ async function main() {
         policyNumberSubmitted: c.policy,
         policyId: policies[c.policy]!,
         beneficiaryId: beneficiary?.id ?? null,
-        approvedAmountMinor: beneficiary && (benefits[c.policy]! * BigInt(beneficiary.shareBps)) / 10_000n,
+        approvedAmountMinor: amountMinor,
+        // The claim still at Approved shows a payment that failed and can be tried again.
+        payout:
+          amountMinor && approved
+            ? {
+                create: {
+                  policyId: policies[c.policy]!,
+                  amountMinor,
+                  currency: "NGN",
+                  idempotencyKey: `seed-${c.ref}`,
+                  attempts: 1,
+                  createdAt: at(approved.at),
+                  ...(paid
+                    ? { status: "SUCCEEDED", confirmedAt: at(paid.at) }
+                    : {
+                        status: "FAILED",
+                        lastError: "The payment provider refused the payment (account_closed).",
+                      }),
+                },
+              }
+            : undefined,
         infoRequests: question
           ? {
               create: { requestedById: c.officer!.id, message: question.reason!, createdAt: at(question.at) },

@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { MOCK_MODES } from "./payments/mock-gateway";
 
 /**
  * Server environment, validated once on first use. Failing fast here gives a clear error at boot
@@ -25,6 +26,10 @@ const serverEnvSchema = z.object({
   /** Without it, names are not looked up on the annuity platform. */
   CLAIMS_API_SECRET: optionalSecret,
   ANNUITY_API_URL: z.url().default("http://127.0.0.1:3000"),
+  /** Without it the payment webhook refuses everything, so no claim can become Paid. */
+  PAYMENT_WEBHOOK_SECRET: optionalSecret,
+  /** How the pretend payment provider behaves. */
+  MOCK_PAYMENT_MODE: z.enum(MOCK_MODES).default("timeout-once"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

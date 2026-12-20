@@ -13,13 +13,13 @@ export function DecisionCard({ claim, review }: { claim: ClaimDetailDto; review:
   const version = claim.version!;
 
   if (claim.status !== "UNDER_REVIEW") {
-    const text =
-      claim.status === "MORE_INFO_NEEDED"
-        ? "Waiting for the claimant to send what you asked for."
-        : claim.status === "APPROVED"
-          ? "Approved. Waiting for payment."
-          : null;
-    return text && <Card title="Decision">{<p className="text-sm text-slate-700">{text}</p>}</Card>;
+    return (
+      claim.status === "MORE_INFO_NEEDED" && (
+        <Card title="Decision">
+          <p className="text-sm text-slate-700">Waiting for the claimant to send what you asked for.</p>
+        </Card>
+      )
+    );
   }
 
   const nothingPayable = review.blockers.some((b) => b.code === "NOTHING_PAYABLE");

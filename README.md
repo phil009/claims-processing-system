@@ -42,6 +42,17 @@ If a name lookup fails, the officer can retry it from the claim page ("Get the n
 Everything here is built and tested against fixtures (`tests/fixtures/annuity-events.ts`), so the annuity
 platform does not need to be running.
 
+### Payments
+
+The payment provider is a mock: no money moves. Set `PAYMENT_WEBHOOK_SECRET` (32+ characters), or no claim
+can become Paid. `MOCK_PAYMENT_MODE` chooses what it does:
+
+| Mode                     | What happens                                                      |
+| ------------------------ | ----------------------------------------------------------------- |
+| `timeout-once` (default) | It pays but loses its first answer. The retry does not pay again. |
+| `normal`                 | It accepts, then confirms by webhook.                             |
+| `fail`                   | It accepts, then reports a failure, which staff can try again.    |
+
 ## Tests
 
 ```bash

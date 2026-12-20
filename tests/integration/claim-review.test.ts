@@ -13,6 +13,11 @@ import { callRoute } from "../helpers/routes";
 let actor: UserActor | null = null;
 let directory = new FakeDirectory();
 
+// Paying starts after the response; payout.test.ts covers it.
+vi.mock("next/server", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/server")>()),
+  after: () => {},
+}));
 vi.mock("@/server/auth/session", () => ({ getCurrentActor: vi.fn(async () => actor) }));
 vi.mock("@/server/container", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/container")>();
@@ -247,6 +252,7 @@ describe("approval", () => {
       "claim.amount_approved",
       "claim.beneficiary_confirmed",
       "claim.status_changed",
+      "payout.created",
     ]);
   });
 
