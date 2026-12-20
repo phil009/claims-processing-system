@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireRole } from "../domain/access-policy";
 import type { Role, UserActor } from "../domain/actor";
@@ -56,10 +56,9 @@ export function apiRoute<
     const requestId = request.headers.get("x-request-id") ?? randomUUID();
     const log = logger.child({ requestId, method: request.method, path: request.nextUrl.pathname });
 
+    const isMutation = request.method !== "GET" && request.method !== "HEAD";
     try {
-      if (request.method !== "GET" && request.method !== "HEAD") {
-        assertSameOrigin(request);
-      }
+      if (isMutation) assertSameOrigin(request);
 
       const read = config.bodyFormat === "multipart" ? readMultipart : readJson;
       const actor = requireRole(await getCurrentActor(), config.roles);
@@ -68,6 +67,7 @@ export function apiRoute<
       const query = parse(config.query, Object.fromEntries(request.nextUrl.searchParams), "query");
       const body = config.body ? parse(config.body, await read(request), "body") : undefined;
 
+      const services = getContainer().services;
       const result = await config.handler({
         actor,
         params: params as Infer<PS>,
@@ -75,8 +75,10 @@ export function apiRoute<
         body: body as Infer<BS>,
         requestId,
         request,
-        services: getContainer().services,
+        services,
       });
+      // Any change may have left a notification. Here, so that no route can forget.
+      if (isMutation && services.notifications.emailEnabled) after(() => services.notifications.sendEmails());
 
       log.info({ actorId: actor.id, status: config.successStatus ?? 200 }, "request handled");
       return json({ data: result ?? null }, config.successStatus ?? 200, requestId);

@@ -19,3 +19,16 @@ const dateTime = new Intl.DateTimeFormat("en-GB", {
 export function formatDateTime(iso: string): string {
   return dateTime.format(new Date(iso));
 }
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+
+/** The two largest units that matter, rounded down: "1 day 2 hours", "25 minutes". */
+export function formatDuration(seconds: number): string {
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (days > 0)
+    return [plural(days, "day"), hours % 24 && plural(hours % 24, "hour")].filter(Boolean).join(" ");
+  if (hours > 0) return plural(hours, "hour");
+  return minutes > 0 ? plural(minutes, "minute") : "less than a minute";
+}

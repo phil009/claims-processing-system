@@ -1,7 +1,7 @@
 import { formatDateTime, formatNaira } from "@/lib/format";
 import type { ClaimReviewDto } from "@/server/services/claim-review.service";
 import { Card, Facts } from "../card";
-import { ActionForm } from "./action-form";
+import { ActionForm } from "../action-form";
 import { AutoRefresh } from "./auto-refresh";
 
 type Payout = NonNullable<ClaimReviewDto["payout"]>;

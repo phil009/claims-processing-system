@@ -232,6 +232,35 @@ export function createClaimRepository(db: Db) {
       return rows.map((r) => ({ officerId: r.assignedOfficerId!, status: r.status, count: r._count }));
     },
 
+    async countByStatus(): Promise<Map<ClaimStatus, number>> {
+      const rows = await db.claim.groupBy({ by: ["status"], _count: true });
+      return new Map(rows.map((r) => [r.status, r._count]));
+    },
+
+    /** How long officers take to decide. A decided claim that never had an officer was rejected by the system. */
+    async decisionTimes() {
+      const [row] = await db.$queryRaw<
+        {
+          count: number;
+          averageSeconds: number | null;
+          medianSeconds: number | null;
+          automaticRejections: number;
+        }[]
+      >`
+        WITH decided AS (
+          SELECT EXTRACT(EPOCH FROM decided_at - submitted_at)::float8 AS seconds,
+                 assigned_officer_id IS NOT NULL AS by_officer
+          FROM claims WHERE decided_at IS NOT NULL
+        )
+        SELECT COUNT(*) FILTER (WHERE by_officer)::int AS "count",
+               AVG(seconds) FILTER (WHERE by_officer) AS "averageSeconds",
+               PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY seconds) FILTER (WHERE by_officer) AS "medianSeconds",
+               COUNT(*) FILTER (WHERE NOT by_officer)::int AS "automaticRejections"
+        FROM decided
+      `;
+      return row!;
+    },
+
     /** A document, if its claim is in the caller's scope. */
     findDocumentInScope(scope: ClaimScope, documentId: string) {
       return db.claimDocument.findFirst({

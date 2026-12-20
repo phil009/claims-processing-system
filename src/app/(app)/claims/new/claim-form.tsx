@@ -11,7 +11,10 @@ export function ClaimForm() {
     <UploadForm
       action="/api/claims"
       submitLabel="Submit claim"
-      onDone={(claim) => router.push(`/claims/${(claim as { id: string }).id}`)}
+      onDone={(claim) => {
+        router.push(`/claims/${(claim as { id: string }).id}`);
+        router.refresh(); // filing leaves a notification, counted in the header
+      }}
     >
       {(errors) => (
         <>

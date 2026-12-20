@@ -1,6 +1,8 @@
 import "server-only";
 import { createHttpAnnuityDirectory, type AnnuityDirectory } from "./annuity/directory";
 import { getPrisma } from "./db";
+import { createResendSender } from "./email/resend";
+import type { EmailSender } from "./email/sender";
 import { serverEnv } from "./env";
 import { logger, type Logger } from "./logger";
 import type { PaymentGateway } from "./payments/gateway";
@@ -9,10 +11,13 @@ import { createMockWebhookSender } from "./payments/mock-webhook-sender";
 import { createRepositories, type Repositories, type UnitOfWork } from "./repositories";
 import { createAnnuityEventsService } from "./services/annuity-events.service";
 import { createAssignmentService } from "./services/assignment.service";
+import { createAuditQueryService } from "./services/audit-query.service";
 import { createClaimFilingService } from "./services/claim-filing.service";
 import { createClaimQueryService } from "./services/claim-query.service";
 import { createClaimReviewService } from "./services/claim-review.service";
 import { createDocumentService } from "./services/document.service";
+import { createMetricsService } from "./services/metrics.service";
+import { createNotificationService } from "./services/notification.service";
 import { createPayoutService } from "./services/payout.service";
 import type { FileStorage } from "./storage/file-storage";
 import { createSupabaseStorage } from "./storage/supabase-storage";
@@ -24,6 +29,9 @@ export interface Dependencies {
   storage: FileStorage;
   directory: AnnuityDirectory;
   payments: PaymentGateway;
+  /** Null when no email provider is set up. Notifications in the app work either way. */
+  email: EmailSender | null;
+  appUrl: string;
   logger: Logger;
   clock: () => Date;
   sleep: (ms: number) => Promise<void>;
@@ -43,6 +51,9 @@ export function createContainer({ prisma, ...external }: Dependencies) {
       assignment: createAssignmentService(shared),
       claimReview: createClaimReviewService(shared),
       payouts: createPayoutService(shared),
+      notifications: createNotificationService(shared),
+      auditLog: createAuditQueryService(shared),
+      metrics: createMetricsService(shared),
       documents: createDocumentService(shared),
     },
   };
@@ -70,6 +81,10 @@ export function getContainer(): Container {
           logger,
         }),
       }),
+      email: env.RESEND_API_KEY
+        ? createResendSender({ apiKey: env.RESEND_API_KEY, from: env.EMAIL_FROM })
+        : null,
+      appUrl: env.APP_URL,
       logger,
       clock: () => new Date(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

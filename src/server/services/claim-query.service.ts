@@ -1,6 +1,7 @@
 import { claimScopeFor, requireActor } from "../domain/access-policy";
 import type { UserActor } from "../domain/actor";
 import { NotFoundError } from "../domain/errors";
+import { REASON_SHOWN_TO_CLAIMANT } from "../domain/notification";
 import type {
   ClaimDetailRecord,
   ClaimRepository,
@@ -62,9 +63,6 @@ function toDto(actor: UserActor, c: ClaimSummaryRecord): ClaimSummaryDto {
   if (actor.role === "CLAIMANT") return base;
   return { ...base, version: c.version, claimant: c.claimant, assignedOfficer: c.assignedOfficer };
 }
-
-/** Reasons written for the claimant. An approval reason is an internal note. */
-const REASON_SHOWN_TO_CLAIMANT = new Set(["REJECTED", "MORE_INFO_NEEDED"]);
 
 function toDetailDto(actor: UserActor, c: ClaimDetailRecord): ClaimDetailDto {
   const isStaff = actor.role !== "CLAIMANT";

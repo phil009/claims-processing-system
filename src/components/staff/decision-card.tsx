@@ -3,7 +3,7 @@ import { NOTHING_PAYABLE_REASON } from "@/server/domain/assessment";
 import type { ClaimDetailDto } from "@/server/services/claim-query.service";
 import type { ClaimReviewDto } from "@/server/services/claim-review.service";
 import { Card } from "../card";
-import { ActionForm } from "./action-form";
+import { ActionForm } from "../action-form";
 
 const SHOWN_TO_CLAIMANT = "The claimant will see this.";
 

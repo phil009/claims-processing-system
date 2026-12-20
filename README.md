@@ -53,6 +53,11 @@ can become Paid. `MOCK_PAYMENT_MODE` chooses what it does:
 | `normal`                 | It accepts, then confirms by webhook.                             |
 | `fail`                   | It accepts, then reports a failure, which staff can try again.    |
 
+### Email
+
+Claimants always get notifications in the app. To email them too, set `RESEND_API_KEY`. Resend's shared
+sender delivers only to your own address, so sign up with that one to try it.
+
 ## Tests
 
 ```bash

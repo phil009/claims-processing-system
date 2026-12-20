@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useId, type FormEvent, type ReactNode } from "react";
-import { useApiSubmit } from "../use-api-submit";
+import { useApiSubmit } from "./use-api-submit";
 
 interface ActionFormProps {
   url: string;
@@ -21,7 +21,7 @@ const TONES = {
   plain: "border border-slate-300 bg-white hover:bg-slate-50",
 };
 
-/** One staff action: posts JSON to our API, then reloads the page's data. */
+/** One action: posts JSON to our API, then reloads the page's data. */
 export function ActionForm({
   url,
   values,

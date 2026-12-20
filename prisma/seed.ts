@@ -2,9 +2,9 @@
  * Demo seed: fictional people, policies and claims. Safe to re-run (it resets application data).
  *
  * Staff and claimant accounts (Supabase auth + application users), policyholders,
- * policies covering every coverage-rule case, two annuities with a reported death, beneficiaries, and claims in every status with a
- * consistent status history. Documents, notifications and audit entries are added by the
- * phases that introduce them.
+ * policies covering every coverage-rule case, two annuities with a reported death, beneficiaries, and
+ * claims in every status with matching history, payments, notifications and audit entries. Claims have
+ * no documents: file a new one to see the document viewer.
  *
  * Every name, policy number and email here is invented. The `.test` TLD is reserved and never
  * delivers mail.
@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createClient } from "@supabase/supabase-js";
 import { PrismaClient, type ClaimStatus, type Role } from "../src/generated/prisma/client";
+import { notificationFor } from "../src/server/domain/notification";
 import { assertSeedTarget } from "./seed-guard";
 
 const DATABASE_URL = requireEnv("DATABASE_URL");
@@ -335,7 +336,7 @@ async function main() {
       death: "2026-07-02",
       steps: [
         { to: "SUBMITTED", at: "2026-11-10T10:00:00Z", by: segun!.id },
-        { to: "UNDER_REVIEW", at: "2026-11-11T08:30:00Z", by: bello.id },
+        { to: "UNDER_REVIEW", at: "2026-11-11T08:30:00Z", by: admin.id },
       ],
     },
     {
@@ -346,7 +347,7 @@ async function main() {
       death: "2026-10-12",
       steps: [
         { to: "SUBMITTED", at: "2026-10-20T11:00:00Z", by: fatima!.id },
-        { to: "UNDER_REVIEW", at: "2026-10-21T09:00:00Z", by: eze.id },
+        { to: "UNDER_REVIEW", at: "2026-10-21T09:00:00Z", by: admin.id },
         {
           to: "MORE_INFO_NEEDED",
           at: "2026-10-23T15:20:00Z",
@@ -363,7 +364,7 @@ async function main() {
       death: "2026-09-02",
       steps: [
         { to: "SUBMITTED", at: "2026-09-10T08:00:00Z", by: chidi!.id },
-        { to: "UNDER_REVIEW", at: "2026-09-11T10:00:00Z", by: bello.id },
+        { to: "UNDER_REVIEW", at: "2026-09-11T10:00:00Z", by: admin.id },
         {
           to: "APPROVED",
           at: "2026-09-18T16:45:00Z",
@@ -395,7 +396,7 @@ async function main() {
       death: "2026-07-01",
       steps: [
         { to: "SUBMITTED", at: "2026-07-05T09:00:00Z", by: segun!.id },
-        { to: "UNDER_REVIEW", at: "2026-07-06T09:00:00Z", by: eze.id },
+        { to: "UNDER_REVIEW", at: "2026-07-06T09:00:00Z", by: admin.id },
         {
           to: "REJECTED",
           at: "2026-07-14T11:00:00Z",
@@ -412,7 +413,7 @@ async function main() {
       death: "2026-06-01",
       steps: [
         { to: "SUBMITTED", at: "2026-06-05T09:00:00Z", by: amaka!.id },
-        { to: "UNDER_REVIEW", at: "2026-06-06T09:00:00Z", by: bello.id },
+        { to: "UNDER_REVIEW", at: "2026-06-06T09:00:00Z", by: admin.id },
         { to: "APPROVED", at: "2026-06-12T10:00:00Z", by: bello.id, reason: "All documents verified." },
         { to: "PAID", at: "2026-06-12T10:05:00Z", by: null, reason: "Payment provider confirmed payout." },
       ],
@@ -425,7 +426,7 @@ async function main() {
       death: "2026-04-10",
       steps: [
         { to: "SUBMITTED", at: "2026-04-15T09:00:00Z", by: fatima!.id },
-        { to: "UNDER_REVIEW", at: "2026-04-16T09:00:00Z", by: eze.id },
+        { to: "UNDER_REVIEW", at: "2026-04-16T09:00:00Z", by: admin.id },
         { to: "APPROVED", at: "2026-04-25T10:00:00Z", by: eze.id, reason: "All documents verified." },
         { to: "PAID", at: "2026-04-25T10:03:00Z", by: null, reason: "Payment provider confirmed payout." },
         { to: "CLOSED", at: "2026-05-02T09:00:00Z", by: admin.id, reason: "Settled." },
@@ -433,6 +434,7 @@ async function main() {
     },
   ];
 
+  const staffRole = new Map<string, Role>(STAFF.map((s) => [u(s.email).id, s.role]));
   for (const c of claimDefs) {
     const last = c.steps[c.steps.length - 1]!;
     const decision = c.steps.find((s) => s.to === "APPROVED" || s.to === "REJECTED");
@@ -448,7 +450,7 @@ async function main() {
     const approved = c.steps.find((s) => s.to === "APPROVED");
     const paid = c.steps.find((s) => s.to === "PAID");
     const question = last.to === "MORE_INFO_NEEDED" ? last : null;
-    await prisma.claim.create({
+    const { id: claimId } = await prisma.claim.create({
       data: {
         reference: c.ref,
         policyNumberSubmitted: c.policy,
@@ -500,6 +502,43 @@ async function main() {
         },
       },
     });
+
+    for (const [i, step] of c.steps.entries()) {
+      const createdAt = at(step.at);
+      await prisma.notification.create({
+        data: {
+          userId: c.claimant.id,
+          claimId,
+          type: step.to,
+          ...notificationFor(step.to, step.reason ?? null),
+          createdAt,
+          // Only the latest news is still unread.
+          readAt: i < c.steps.length - 1 ? createdAt : null,
+        },
+      });
+      const system = step.to === "PAID" ? "SYSTEM:payment-webhook" : "SYSTEM:coverage-check";
+      const actor = {
+        actorId: step.by,
+        actorRole: staffRole.get(step.by ?? "") ?? (step.by ? "CLAIMANT" : system),
+      };
+      const entry = { ...actor, entityType: "claim", entityId: claimId, createdAt };
+      const from = c.steps[i - 1]?.to;
+      await prisma.auditLog.create({
+        data: from
+          ? { ...entry, action: "claim.status_changed", before: { status: from }, after: { status: step.to } }
+          : { ...entry, action: "claim.filed", after: { status: step.to } },
+      });
+      if (from === "SUBMITTED" && c.officer) {
+        await prisma.auditLog.create({
+          data: {
+            ...entry,
+            action: "claim.assigned",
+            before: { officerId: null },
+            after: { officerId: c.officer.id },
+          },
+        });
+      }
+    }
   }
 
   console.log(

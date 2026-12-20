@@ -1,7 +1,7 @@
 import { formatNaira, formatShare } from "@/lib/format";
 import type { ClaimReviewDto } from "@/server/services/claim-review.service";
 import { Card, Facts } from "../card";
-import { ActionForm } from "./action-form";
+import { ActionForm } from "../action-form";
 
 const naira = (kobo: string | null) => (kobo === null ? null : formatNaira(kobo));
 

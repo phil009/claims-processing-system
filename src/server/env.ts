@@ -30,6 +30,9 @@ const serverEnvSchema = z.object({
   PAYMENT_WEBHOOK_SECRET: optionalSecret,
   /** How the pretend payment provider behaves. */
   MOCK_PAYMENT_MODE: z.enum(MOCK_MODES).default("timeout-once"),
+  /** Without it, claimants are told of changes in the app only. */
+  RESEND_API_KEY: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(10).optional()),
+  EMAIL_FROM: z.string().min(3).default("LifeCore Claims <onboarding@resend.dev>"),
   LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"]).default("info"),
 });
 

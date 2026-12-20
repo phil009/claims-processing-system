@@ -6,7 +6,9 @@ import { callRoute } from "../helpers/routes";
 
 let currentActor: UserActor | null = null;
 vi.mock("@/server/auth/session", () => ({ getCurrentActor: vi.fn(async () => currentActor) }));
-vi.mock("@/server/container", () => ({ getContainer: () => ({ services: {} }) }));
+vi.mock("@/server/container", () => ({
+  getContainer: () => ({ services: { notifications: { emailEnabled: false } } }),
+}));
 
 const { apiRoute } = await import("@/server/http/api-route");
 

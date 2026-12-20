@@ -11,7 +11,7 @@ import type { ClaimReviewDto } from "@/server/services/claim-review.service";
 import { Card, Facts } from "../card";
 import { ClaimTimeline } from "../claim-timeline";
 import { StatusBadge } from "../status-badge";
-import { ActionForm } from "./action-form";
+import { ActionForm } from "../action-form";
 import { BeneficiariesCard, PolicyCard } from "./benefit-card";
 import { DocumentViewer } from "./document-viewer";
 import { PaymentCard } from "./payment-card";

@@ -1,5 +1,6 @@
 import { claimScopeFor, requireRole } from "../domain/access-policy";
 import { STAFF_ROLES, systemActor, type UserActor } from "../domain/actor";
+import type { AuditAction } from "../domain/audit-actions";
 import { ConflictError, NotFoundError, UnavailableError } from "../domain/errors";
 import type { Logger } from "../logger";
 import type { PaymentEvent } from "../payments/events";
@@ -98,7 +99,7 @@ export function createPayoutService(deps: {
 
         const at = clock();
         const { id: payoutId, claimId } = payout;
-        const record = (action: string, after: { reference: string; failureCode?: string }) =>
+        const record = (action: AuditAction, after: { reference: string; failureCode?: string }) =>
           tx.audit.append({ actor: paymentProvider, action, entityType: "claim", entityId: claimId, after });
 
         if (event.type === "payment.succeeded") {

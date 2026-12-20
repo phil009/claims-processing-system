@@ -42,6 +42,8 @@ export function fakeDependencies(overrides: Partial<Dependencies> = {}): Depende
     storage: new FakeStorage(),
     directory: new FakeDirectory(),
     payments: createMockPaymentGateway({ prisma: testDb(), mode: "normal", deliver: () => {} }),
+    email: null,
+    appUrl: "http://localhost:3001",
     logger: createLogger({ level: "silent" }),
     clock: () => NOW,
     sleep: async () => {},

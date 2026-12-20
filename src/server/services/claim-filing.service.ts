@@ -11,6 +11,7 @@ import {
   TooManyRequestsError,
   ValidationError,
 } from "../domain/errors";
+import { notificationFor } from "../domain/notification";
 import type { Logger } from "../logger";
 import type { Repositories, UnitOfWork } from "../repositories";
 import type { NewDocument } from "../repositories/claim.repository";
@@ -125,6 +126,8 @@ export function createClaimFilingService(deps: {
             after: { status: "SUBMITTED", coverage: coverage.outcome },
           });
           const { id, reference } = created;
+          const message = notificationFor("SUBMITTED", null);
+          await tx.notifications.createForClaimant(id, { ...message, status: "SUBMITTED", at: now });
 
           if (coverage.outcome === "REJECTED") {
             await transitionClaim(tx, created, {

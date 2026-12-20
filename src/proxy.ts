@@ -9,7 +9,7 @@ import { NextResponse, type NextRequest } from "next/server";
  * It is NOT the authorization layer. Role and claim-scope checks happen in the route wrapper and the
  * service layer, so a request that reaches a handler by any path is still checked.
  */
-const PROTECTED_PAGE_PREFIXES = ["/claims", "/officer", "/admin"];
+const PROTECTED_PAGE_PREFIXES = ["/claims", "/officer", "/admin", "/notifications"];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request });

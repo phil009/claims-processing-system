@@ -1,6 +1,6 @@
 import type { ClaimSummaryDto } from "@/server/services/claim-query.service";
 import type { OfficerDto } from "@/server/services/assignment.service";
-import { ActionForm } from "./action-form";
+import { ActionForm } from "../action-form";
 
 const openClaims = ({ workload: w }: OfficerDto) => w.underReview + w.moreInfoNeeded;
 
