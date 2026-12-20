@@ -5,9 +5,11 @@ import { serverEnv } from "./env";
 import { logger, type Logger } from "./logger";
 import { createRepositories, type Repositories, type UnitOfWork } from "./repositories";
 import { createAnnuityEventsService } from "./services/annuity-events.service";
+import { createAssignmentService } from "./services/assignment.service";
 import { createClaimFilingService } from "./services/claim-filing.service";
 import { createClaimQueryService } from "./services/claim-query.service";
-import { createUserService } from "./services/user.service";
+import { createClaimReviewService } from "./services/claim-review.service";
+import { createDocumentService } from "./services/document.service";
 import type { FileStorage } from "./storage/file-storage";
 import { createSupabaseStorage } from "./storage/supabase-storage";
 import type { PrismaClient } from "@/generated/prisma/client";
@@ -32,7 +34,9 @@ export function createContainer({ prisma, ...external }: Dependencies) {
       claimQueries: createClaimQueryService({ claims: repos.claims }),
       claimFiling: createClaimFilingService(shared),
       annuityEvents: createAnnuityEventsService(shared),
-      users: createUserService({ users: repos.users }),
+      assignment: createAssignmentService(shared),
+      claimReview: createClaimReviewService(shared),
+      documents: createDocumentService(shared),
     },
   };
 }

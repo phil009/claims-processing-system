@@ -14,6 +14,9 @@ export class FakeStorage implements FileStorage {
     if (++this.puts === this.failOnPut) throw new Error("storage is down");
     this.files.set(key, bytes);
   }
+  async signedUrl(key: string, expiresInSeconds: number) {
+    return `https://storage.test/${key}?expires=${expiresInSeconds}`;
+  }
   async remove(keys: string[]) {
     keys.forEach((k) => this.files.delete(k));
   }

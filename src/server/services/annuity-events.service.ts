@@ -1,6 +1,8 @@
 import type { AnnuityDirectory } from "../annuity/directory";
 import type { AnnuityEvent } from "../annuity/events";
-import { systemActor } from "../domain/actor";
+import { claimScopeFor, requireRole } from "../domain/access-policy";
+import { STAFF_ROLES, systemActor, type UserActor } from "../domain/actor";
+import { NotFoundError, UnavailableError } from "../domain/errors";
 import type { Logger } from "../logger";
 import type { Repositories, UnitOfWork } from "../repositories";
 
@@ -15,6 +17,12 @@ export function createAnnuityEventsService(deps: {
   clock: () => Date;
 }) {
   const { repos, uow, directory, logger, clock } = deps;
+
+  async function fetchDetails(policyId: string): Promise<void> {
+    const details = await directory.getPolicy(policyId);
+    await uow((tx) => tx.annuity.saveDetails(details, clock()));
+  }
+
   return {
     /**
      * Saves an event, once. Delivery is at least once, so a repeat does nothing.
@@ -64,11 +72,24 @@ export function createAnnuityEventsService(deps: {
     async fetchMissingDetails(): Promise<void> {
       for (const policyId of await repos.annuity.listAwaitingDetails(LOOKUPS_PER_RUN)) {
         try {
-          const details = await directory.getPolicy(policyId);
-          await uow((tx) => tx.annuity.saveDetails(details, clock()));
+          await fetchDetails(policyId);
         } catch (err) {
           logger.warn({ err, policyId }, "annuity lookup failed; will retry");
         }
+      }
+    },
+
+    /** Lets staff try the lookup again for a claim whose names are still missing. */
+    async retryDetailsForClaim(actorInput: UserActor | null, claimId: string): Promise<void> {
+      const actor = requireRole(actorInput, STAFF_ROLES);
+      const claim = await repos.claims.findByIdInScope(claimScopeFor(actor), claimId);
+      if (!claim) throw new NotFoundError("Claim");
+      if (!claim.policyId || !(await repos.annuity.isAwaitingDetails(claim.policyId))) return;
+      try {
+        await fetchDetails(claim.policyId);
+      } catch (err) {
+        logger.warn({ err, policyId: claim.policyId }, "annuity lookup failed");
+        throw new UnavailableError("The annuity platform is not answering. Try again in a few minutes.");
       }
     },
   };

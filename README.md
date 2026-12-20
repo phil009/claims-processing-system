@@ -37,6 +37,8 @@ on one hostname signing in to one app can sign you out of the other.
   in both apps.
 - `CLAIMS_API_SECRET` lets this app look up names there. It must be a different value.
 
+If a name lookup fails, the officer can retry it from the claim page ("Get the names").
+
 Everything here is built and tested against fixtures (`tests/fixtures/annuity-events.ts`), so the annuity
 platform does not need to be running.
 

@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { StatusBadge, statusLabel } from "@/components/status-badge";
-import { claimIdParamsSchema } from "@/lib/validation/claims";
+import { Card, Facts } from "@/components/card";
+import { ClaimTimeline } from "@/components/claim-timeline";
+import { StatusBadge } from "@/components/status-badge";
+import { idParamsSchema } from "@/lib/validation/claims";
 import { requirePageRole } from "@/server/auth/page-guards";
 import { getContainer } from "@/server/container";
 import { NotFoundError } from "@/server/domain/errors";
@@ -16,17 +18,9 @@ const DOCUMENT_LABEL: Record<string, string> = {
   SUPPORTING: "Supporting document",
 };
 
-const dateTime = new Intl.DateTimeFormat("en-GB", {
-  dateStyle: "medium",
-  timeStyle: "short",
-  timeZone: "Africa/Lagos",
-});
-
-const CARD = "rounded-lg border border-slate-200 bg-white p-5 shadow-sm";
-
 export default async function ClaimPage({ params }: PageProps<"/claims/[id]">) {
   const actor = await requirePageRole(["CLAIMANT"]);
-  const id = claimIdParamsSchema.safeParse(await params);
+  const id = idParamsSchema.safeParse(await params);
   if (!id.success) notFound();
   const claim = await getContainer()
     .services.claimQueries.getClaim(actor, id.data.id)
@@ -61,36 +55,26 @@ export default async function ClaimPage({ params }: PageProps<"/claims/[id]">) {
         </section>
       )}
 
-      <section className={CARD}>
-        <h2 className="mb-3 font-semibold">Progress</h2>
-        <ol className="space-y-4 border-l-2 border-slate-200 pl-4">
-          {claim.timeline.map((step) => (
-            <li key={step.at}>
-              <p className="text-sm font-medium">{statusLabel(step.status)}</p>
-              <time dateTime={step.at} className="text-xs text-slate-500">
-                {dateTime.format(new Date(step.at))}
-              </time>
-              {step.reason && <p className="mt-1 text-sm text-slate-700">{step.reason}</p>}
+      <Card title="Progress">
+        <ClaimTimeline steps={claim.timeline} />
+      </Card>
+
+      <Card title="Details">
+        <Facts
+          rows={[
+            ["Policy", claim.policyNumber],
+            ["Date of death", claim.dateOfDeath],
+          ]}
+        />
+        <ul className="mt-4 space-y-1 text-sm">
+          {claim.documents.map((d) => (
+            <li key={d.id} className="flex justify-between gap-4">
+              <span className="text-slate-600">{DOCUMENT_LABEL[d.type]}</span>
+              <span className="truncate">{d.filename}</span>
             </li>
           ))}
-        </ol>
-      </section>
-
-      <section className={CARD}>
-        <h2 className="mb-3 font-semibold">Details</h2>
-        <dl className="grid grid-cols-2 gap-y-2 text-sm">
-          <dt className="text-slate-600">Policy</dt>
-          <dd className="text-right font-mono">{claim.policyNumber}</dd>
-          <dt className="text-slate-600">Date of death</dt>
-          <dd className="text-right">{claim.dateOfDeath}</dd>
-          {claim.documents.map((d) => (
-            <div key={d.id} className="contents">
-              <dt className="text-slate-600">{DOCUMENT_LABEL[d.type]}</dt>
-              <dd className="truncate text-right">{d.filename}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
+        </ul>
+      </Card>
     </div>
   );
 }

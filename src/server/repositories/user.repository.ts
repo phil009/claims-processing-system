@@ -17,9 +17,10 @@ export function createUserRepository(db: Db) {
       return db.user.findUnique({ where: { id }, select });
     },
 
-    listActiveByRole(role: Role): Promise<UserRecord[]> {
+    /** Active officers, plus any of `alsoIds` who have been deactivated. */
+    listOfficers(alsoIds: string[]): Promise<UserRecord[]> {
       return db.user.findMany({
-        where: { role, isActive: true },
+        where: { role: "CLAIMS_OFFICER", OR: [{ isActive: true }, { id: { in: alsoIds } }] },
         select,
         orderBy: { fullName: "asc" },
       });

@@ -4,6 +4,8 @@ import type { ClaimScope } from "../domain/access-policy";
 import { fromIsoDate, type IsoDate } from "../domain/calendar";
 import { ConflictError } from "../domain/errors";
 
+export const STALE_CLAIM = "This claim has just changed. Refresh the page and try again.";
+
 /** Translate the domain scope into a Prisma filter. Every claim read goes through this. */
 export function scopeToWhere(scope: ClaimScope): Prisma.ClaimWhereInput {
   switch (scope.kind) {
@@ -28,6 +30,8 @@ const summarySelect = {
   decidedAt: true,
   claimantId: true,
   assignedOfficerId: true,
+  beneficiaryId: true,
+  approvedAmountMinor: true,
   claimant: { select: { id: true, fullName: true } },
   assignedOfficer: { select: { id: true, fullName: true } },
 } satisfies Prisma.ClaimSelect;
@@ -39,8 +43,15 @@ const detailSelect = {
     orderBy: { changedAt: "asc" },
   },
   documents: {
-    where: { supersededAt: null },
-    select: { id: true, docType: true, originalFilename: true, sizeBytes: true, uploadedAt: true },
+    select: {
+      id: true,
+      docType: true,
+      originalFilename: true,
+      mimeType: true,
+      sizeBytes: true,
+      uploadedAt: true,
+      supersededAt: true,
+    },
     orderBy: { uploadedAt: "asc" },
   },
   infoRequests: {
@@ -68,17 +79,21 @@ export function createClaimRepository(db: Db) {
   return {
     async listInScope(
       scope: ClaimScope,
-      filter: { status?: ClaimStatus; skip: number; take: number },
+      filter: { status?: ClaimStatus; unassignedQueue?: boolean; skip: number; take: number },
     ): Promise<{ items: ClaimSummaryRecord[]; total: number }> {
+      // ANDed, never merged: a filter on the same column must not be able to replace the scope.
       const where: Prisma.ClaimWhereInput = {
-        ...scopeToWhere(scope),
-        ...(filter.status ? { status: filter.status } : {}),
+        AND: [
+          scopeToWhere(scope),
+          filter.status ? { status: filter.status } : {},
+          filter.unassignedQueue ? { status: "SUBMITTED", assignedOfficerId: null } : {},
+        ],
       };
       const [items, total] = await Promise.all([
         db.claim.findMany({
           where,
           select: summarySelect,
-          orderBy: { submittedAt: "desc" },
+          orderBy: { submittedAt: filter.unassignedQueue ? "asc" : "desc" },
           skip: filter.skip,
           take: filter.take,
         }),
@@ -159,7 +174,7 @@ export function createClaimRepository(db: Db) {
           ...(to === "REJECTED" ? { rejectionReason: reason } : {}),
         },
       });
-      if (count === 0) throw new ConflictError("This claim has just changed. Refresh and try again.");
+      if (count === 0) throw new ConflictError(STALE_CLAIM);
       await db.claimStatusHistory.create({
         data: {
           claimId: id,
@@ -169,6 +184,59 @@ export function createClaimRepository(db: Db) {
           reason,
           changedAt: at,
         },
+      });
+    },
+
+    /** Updates a claim only if nobody has changed it since it was read. Every edit bumps the version. */
+    async update(
+      claim: { id: string; version: number },
+      data: {
+        assignedOfficerId?: string;
+        assignedAt?: Date;
+        beneficiaryId?: string;
+        approvedAmountMinor?: bigint;
+      },
+    ): Promise<void> {
+      let count: number;
+      try {
+        ({ count } = await db.claim.updateMany({
+          where: { id: claim.id, version: claim.version },
+          data: { ...data, version: { increment: 1 } },
+        }));
+      } catch (err) {
+        // The unique index "claims_one_live_per_beneficiary".
+        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+          throw new ConflictError("Another claim is already open or paid for this beneficiary.");
+        }
+        throw err;
+      }
+      if (count === 0) throw new ConflictError(STALE_CLAIM);
+    },
+
+    async createInfoRequest(input: {
+      claimId: string;
+      requestedById: string;
+      message: string;
+      createdAt: Date;
+    }): Promise<void> {
+      await db.infoRequest.create({ data: input });
+    },
+
+    /** How many claims each officer holds, by status. */
+    async countByOfficer(statuses: ClaimStatus[]) {
+      const rows = await db.claim.groupBy({
+        by: ["assignedOfficerId", "status"],
+        where: { status: { in: statuses }, assignedOfficerId: { not: null } },
+        _count: true,
+      });
+      return rows.map((r) => ({ officerId: r.assignedOfficerId!, status: r.status, count: r._count }));
+    },
+
+    /** A document, if its claim is in the caller's scope. */
+    findDocumentInScope(scope: ClaimScope, documentId: string) {
+      return db.claimDocument.findFirst({
+        where: { id: documentId, claim: scopeToWhere(scope) },
+        select: { id: true, claimId: true, storageKey: true, mimeType: true },
       });
     },
 

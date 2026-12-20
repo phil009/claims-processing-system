@@ -214,6 +214,7 @@ async function main() {
   ] as const;
 
   const policies: Record<string, string> = {};
+  const benefits: Record<string, bigint> = {}; // payable on death, to all beneficiaries
   for (const p of policyDefs) {
     const customer = await prisma.customer.create({
       data: { fullName: p.holder, dateOfBirth: day(p.dob), kycStatus: "VERIFIED" },
@@ -231,6 +232,7 @@ async function main() {
       },
     });
     policies[p.no] = policy.id;
+    benefits[p.no] = p.sum * NAIRA;
   }
 
   // Annuities, as they look after the annuity platform has reported a death and we have the names.
@@ -298,6 +300,7 @@ async function main() {
       },
     });
     policies[a.no] = policy.id;
+    benefits[a.no] = a.fund + a.refund;
   }
 
   // One or more claims in every status, each with a history that follows the lifecycle.
@@ -441,9 +444,6 @@ async function main() {
           where: { policyId: policies[c.policy]!, fullName: c.claimant.fullName },
         })
       : null;
-    if (beneficiary) {
-      await prisma.beneficiary.update({ where: { id: beneficiary.id }, data: { userId: c.claimant.id } });
-    }
     const question = last.to === "MORE_INFO_NEEDED" ? last : null;
     await prisma.claim.create({
       data: {
@@ -451,6 +451,7 @@ async function main() {
         policyNumberSubmitted: c.policy,
         policyId: policies[c.policy]!,
         beneficiaryId: beneficiary?.id ?? null,
+        approvedAmountMinor: beneficiary && (benefits[c.policy]! * BigInt(beneficiary.shareBps)) / 10_000n,
         infoRequests: question
           ? {
               create: { requestedById: c.officer!.id, message: question.reason!, createdAt: at(question.at) },

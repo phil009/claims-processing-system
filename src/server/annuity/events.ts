@@ -29,7 +29,7 @@ const claimRaisedPayload = z
   })
   .refine((p) => p.phase === "INCOME" || p.fundValueMinor !== null, "SAVING needs a fund value.");
 
-const paymentSettledPayload = z
+export const paymentSettledPayload = z
   .object({
     kind: z.enum(["contribution", "payout"]),
     paymentIds: z.array(z.uuid()).min(1),

@@ -1,7 +1,7 @@
 import { apiRoute } from "@/server/http/api-route";
 
-/** Admin only: active claims officers (for the assignment screen in Phase 3). */
+/** Admin only: claims officers and how much work each has. */
 export const GET = apiRoute({
   roles: ["ADMIN"],
-  handler: ({ actor, services }) => services.users.listOfficers(actor),
+  handler: ({ actor, services }) => services.assignment.listOfficers(actor),
 });

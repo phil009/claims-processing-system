@@ -1,6 +1,8 @@
 import type { Db } from "../db";
 import { toIsoDate } from "../domain/calendar";
+import { paymentSettledPayload } from "../annuity/events";
 import type { CoveragePolicy } from "../domain/coverage";
+import type { LatePayment } from "../domain/settlement";
 
 export function createPolicyRepository(db: Db) {
   return {
@@ -34,6 +36,27 @@ export function createPolicyRepository(db: Db) {
           hasDeathSettlement: p.settlement !== null,
         }
       );
+    },
+
+    /** Everything needed to work out what a claim on this policy is worth. */
+    async findForAssessment(policyId: string) {
+      const policy = await db.policy.findUniqueOrThrow({
+        where: { id: policyId },
+        include: { customer: true, settlement: true, beneficiaries: { orderBy: { id: "asc" } } },
+      });
+      const events = await db.annuityEvent.findMany({
+        where: { policyId, type: "PaymentSettledAfterTermination" },
+        orderBy: { occurredAt: "asc" },
+      });
+      const latePayments = events.map((e): LatePayment => {
+        const p = paymentSettledPayload.parse(e.payload);
+        return { ...p, amountMinor: BigInt(p.amountMinor) };
+      });
+      const settlement = policy.settlement && {
+        ...policy.settlement,
+        dateOfDeath: toIsoDate(policy.settlement.dateOfDeath),
+      };
+      return { ...policy, settlement, latePayments };
     },
   };
 }

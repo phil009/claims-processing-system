@@ -90,7 +90,6 @@ model User {
 
   claimsFiled       Claim[]              @relation("ClaimClaimant")
   claimsAssigned    Claim[]              @relation("ClaimAssignedOfficer")
-  beneficiaryLinks  Beneficiary[]
   documentsUploaded ClaimDocument[]
   statusChanges     ClaimStatusHistory[]
   infoRequests      InfoRequest[]
@@ -142,8 +141,6 @@ model Policy {
 model Beneficiary {
   id           String  @id @default(uuid()) @db.Uuid
   policyId     String  @map("policy_id") @db.Uuid
-  /// Login account of the beneficiary once they have registered and been verified.
-  userId       String? @map("user_id") @db.Uuid
   /// Null for an annuity beneficiary until looked up on the annuity platform.
   fullName     String? @map("full_name")
   relationship String?
@@ -151,11 +148,9 @@ model Beneficiary {
   shareBps     Int     @map("share_bps")
 
   policy Policy  @relation(fields: [policyId], references: [id])
-  user   User?   @relation(fields: [userId], references: [id])
   claims Claim[]
 
-  @@unique([policyId, userId])
-  @@index([userId])
+  @@index([policyId])
   @@map("beneficiaries")
 }
 
@@ -175,6 +170,8 @@ model Claim {
   causeOfDeath          String?     @map("cause_of_death")
   /// Reason for the latest rejection (manual or automatic). Matches FigJam `rejection_reason`.
   rejectionReason       String?     @map("rejection_reason")
+  /// This claimant's share, fixed when the claim is approved. The payout pays exactly this.
+  approvedAmountMinor   BigInt?     @map("approved_amount_minor")
   submittedAt           DateTime    @default(now()) @map("submitted_at") @db.Timestamptz(3)
   /// Set when the claim reaches APPROVED or REJECTED; drives the time-to-decision metric.
   decidedAt             DateTime?   @map("decided_at") @db.Timestamptz(3)

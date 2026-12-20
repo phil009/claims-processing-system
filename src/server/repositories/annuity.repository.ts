@@ -58,6 +58,10 @@ export function createAnnuityRepository(db: Db) {
       });
     },
 
+    async isAwaitingDetails(policyId: string): Promise<boolean> {
+      return (await db.deathSettlement.count({ where: { policyId, detailsFetchedAt: null } })) > 0;
+    },
+
     async listAwaitingDetails(take: number): Promise<string[]> {
       const rows = await db.deathSettlement.findMany({
         where: { detailsFetchedAt: null },

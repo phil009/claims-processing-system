@@ -10,6 +10,11 @@ export function createSupabaseStorage(): FileStorage {
       const { error } = await bucket().upload(key, bytes, { contentType: mimeType, upsert: false });
       if (error) throw new Error("Document upload failed", { cause: error });
     },
+    async signedUrl(key, expiresInSeconds) {
+      const { data, error } = await bucket().createSignedUrl(key, expiresInSeconds);
+      if (error) throw new Error("Could not sign a document link", { cause: error });
+      return data.signedUrl;
+    },
     async remove(keys) {
       const { error } = await bucket().remove(keys);
       if (error) throw new Error("Document removal failed", { cause: error });
