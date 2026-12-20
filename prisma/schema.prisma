@@ -1,0 +1,376 @@
+// LifeCore Claims — data model.
+// Based on the FigJam "Claims System" data model, with the additions agreed in planning:
+//   * claim_status_history gains changed_by + reason
+//   * audit_log gains entity_id + before/after JSON snapshots
+//   * CUSTOMER/STAFF_USER login identities are unified into `users` (1:1 with Supabase auth.users)
+// Money is stored as integer minor units (kobo) in BIGINT columns to avoid floating-point errors.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  CLAIMANT
+  CLAIMS_OFFICER
+  ADMIN
+
+  @@map("role")
+}
+
+enum PolicyStatus {
+  ACTIVE
+  LAPSED
+  CANCELLED
+  MATURED
+  TERMINATED // ended by a death reported on the annuity platform
+
+  @@map("policy_status")
+}
+
+enum ProductType {
+  TERM_LIFE
+  WHOLE_LIFE
+  DEFERRED_ANNUITY
+  SAVINGS_ONLY // no death benefit — used to exercise the "does not cover" rule
+
+  @@map("product_type")
+}
+
+enum ClaimStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  MORE_INFO_NEEDED
+  APPROVED
+  REJECTED
+  PAID
+  CLOSED
+
+  @@map("claim_status")
+}
+
+enum DocumentType {
+  DEATH_CERTIFICATE
+  CLAIMANT_ID
+  SUPPORTING
+
+  @@map("document_type")
+}
+
+enum AnnuityPhase {
+  SAVING
+  INCOME
+
+  @@map("annuity_phase")
+}
+
+enum PayoutStatus {
+  PENDING // row created, provider not yet called (or call outcome unknown)
+  ACCEPTED // provider accepted the request; awaiting webhook
+  SUCCEEDED // webhook confirmed
+  FAILED // webhook reported failure
+
+  @@map("payout_status")
+}
+
+/// Application identity. `id` equals the Supabase auth.users id. Role lives here (server-controlled),
+/// never in user-editable auth metadata.
+model User {
+  id        String   @id @db.Uuid
+  email     String   @unique
+  fullName  String   @map("full_name")
+  role      Role
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  claimsFiled       Claim[]              @relation("ClaimClaimant")
+  claimsAssigned    Claim[]              @relation("ClaimAssignedOfficer")
+  beneficiaryLinks  Beneficiary[]
+  documentsUploaded ClaimDocument[]
+  statusChanges     ClaimStatusHistory[]
+  infoRequests      InfoRequest[]
+  notifications     Notification[]
+  auditEntries      AuditLog[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+/// The policyholder (life assured). Not a login identity. For annuities the id is the annuity platform's
+/// own, and the name and date of birth are empty until they have been looked up there.
+model Customer {
+  id          String    @id @default(uuid()) @db.Uuid
+  fullName    String?   @map("full_name")
+  dateOfBirth DateTime? @map("date_of_birth") @db.Date
+  kycStatus   String    @default("PENDING") @map("kyc_status")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  policies Policy[]
+
+  @@map("customers")
+}
+
+model Policy {
+  id                String       @id @default(uuid()) @db.Uuid
+  policyNumber      String       @unique @map("policy_number")
+  customerId        String       @map("customer_id") @db.Uuid
+  productType       ProductType  @map("product_type")
+  status            PolicyStatus
+  /// Null for annuities, whose benefit comes from the death settlement instead. A CHECK requires it,
+  /// and the start date, for every other product.
+  sumAssuredMinor   BigInt?      @map("sum_assured_minor")
+  currency          String       @default("NGN") @db.Char(3)
+  coverageStartDate DateTime?    @map("coverage_start_date") @db.Date
+  coverageEndDate   DateTime?    @map("coverage_end_date") @db.Date
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  customer      Customer         @relation(fields: [customerId], references: [id])
+  beneficiaries Beneficiary[]
+  claims        Claim[]
+  payouts       Payout[]
+  settlement    DeathSettlement?
+
+  @@index([customerId])
+  @@map("policies")
+}
+
+model Beneficiary {
+  id           String  @id @default(uuid()) @db.Uuid
+  policyId     String  @map("policy_id") @db.Uuid
+  /// Login account of the beneficiary once they have registered and been verified.
+  userId       String? @map("user_id") @db.Uuid
+  /// Null for an annuity beneficiary until looked up on the annuity platform.
+  fullName     String? @map("full_name")
+  relationship String?
+  /// Share of the benefit in basis points. A policy's shares total 10,000.
+  shareBps     Int     @map("share_bps")
+
+  policy Policy  @relation(fields: [policyId], references: [id])
+  user   User?   @relation(fields: [userId], references: [id])
+  claims Claim[]
+
+  @@unique([policyId, userId])
+  @@index([userId])
+  @@map("beneficiaries")
+}
+
+model Claim {
+  id                    String      @id @default(uuid()) @db.Uuid
+  /// Human-friendly reference shown to claimants, e.g. LC-2026-000123.
+  reference             String      @unique
+  /// What the claimant typed. Kept even when no policy matched (auto-rejected claims).
+  policyNumberSubmitted String      @map("policy_number_submitted")
+  policyId              String?     @map("policy_id") @db.Uuid
+  /// Set only once an officer has confirmed who the claimant is. A matching name is just a suggestion.
+  beneficiaryId         String?     @map("beneficiary_id") @db.Uuid
+  claimantId            String      @map("claimant_id") @db.Uuid
+  assignedOfficerId     String?     @map("assigned_officer_id") @db.Uuid
+  status                ClaimStatus @default(SUBMITTED)
+  dateOfDeath           DateTime    @map("date_of_death") @db.Date
+  causeOfDeath          String?     @map("cause_of_death")
+  /// Reason for the latest rejection (manual or automatic). Matches FigJam `rejection_reason`.
+  rejectionReason       String?     @map("rejection_reason")
+  submittedAt           DateTime    @default(now()) @map("submitted_at") @db.Timestamptz(3)
+  /// Set when the claim reaches APPROVED or REJECTED; drives the time-to-decision metric.
+  decidedAt             DateTime?   @map("decided_at") @db.Timestamptz(3)
+  assignedAt            DateTime?   @map("assigned_at") @db.Timestamptz(3)
+  /// Optimistic-concurrency counter: bumped on every status change so two officers cannot race.
+  version               Int         @default(0)
+  createdAt             DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  policy          Policy?              @relation(fields: [policyId], references: [id])
+  beneficiary     Beneficiary?         @relation(fields: [beneficiaryId], references: [id])
+  claimant        User                 @relation("ClaimClaimant", fields: [claimantId], references: [id])
+  assignedOfficer User?                @relation("ClaimAssignedOfficer", fields: [assignedOfficerId], references: [id])
+  documents       ClaimDocument[]
+  statusHistory   ClaimStatusHistory[]
+  infoRequests    InfoRequest[]
+  payout          Payout?
+  notifications   Notification[]
+
+  @@index([claimantId])
+  @@index([assignedOfficerId, status])
+  @@index([status])
+  @@map("claims")
+}
+
+/// What the annuity platform reported when a policyholder died: one per policy, kept as received.
+/// It is not a claim. Each beneficiary files their own claim against it.
+model DeathSettlement {
+  id                           String       @id @default(uuid()) @db.Uuid
+  policyId                     String       @unique @map("policy_id") @db.Uuid
+  eventId                      String       @unique @map("event_id") @db.Uuid
+  dateOfDeath                  DateTime     @map("date_of_death") @db.Date
+  phase                        AnnuityPhase
+  contributionsMinor           BigInt       @map("contributions_minor")
+  contributionsAfterDeathMinor BigInt       @map("contributions_after_death_minor")
+  /// Null in INCOME: the fund has bought a lifetime income.
+  fundValueMinor               BigInt?      @map("fund_value_minor")
+  incomePaidMinor              BigInt       @map("income_paid_minor")
+  incomeOwedMinor              BigInt       @map("income_owed_minor")
+  incomeOverpaidMinor          BigInt       @map("income_overpaid_minor")
+  /// As reported. Payments that settle later are read from `annuity_events`.
+  paymentsInFlight             Int          @map("payments_in_flight")
+  receivedAt                   DateTime     @default(now()) @map("received_at") @db.Timestamptz(3)
+  /// When names were fetched from the annuity platform. Null means the lookup is still to be done.
+  detailsFetchedAt             DateTime?    @map("details_fetched_at") @db.Timestamptz(3)
+
+  policy Policy       @relation(fields: [policyId], references: [id])
+  event  AnnuityEvent @relation(fields: [eventId], references: [id])
+
+  @@map("death_settlements")
+}
+
+/// Every event received from the annuity platform. The id is the sender's, so a redelivery is a no-op.
+/// There is deliberately no foreign key to `policies`: a late payment can arrive before its ClaimRaised.
+model AnnuityEvent {
+  id         String   @id @db.Uuid
+  type       String
+  policyId   String   @map("policy_id") @db.Uuid
+  payload    Json
+  occurredAt DateTime @map("occurred_at") @db.Timestamptz(3)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  settlement DeathSettlement?
+
+  @@index([policyId, type])
+  @@map("annuity_events")
+}
+
+model ClaimDocument {
+  id               String       @id @default(uuid()) @db.Uuid
+  claimId          String       @map("claim_id") @db.Uuid
+  docType          DocumentType @map("doc_type")
+  /// Opaque, random object key in the private storage bucket. Never derived from user input.
+  storageKey       String       @unique @map("storage_key")
+  originalFilename String       @map("original_filename")
+  mimeType         String       @map("mime_type")
+  sizeBytes        Int          @map("size_bytes")
+  sha256           String       @db.Char(64)
+  uploadedById     String       @map("uploaded_by_id") @db.Uuid
+  uploadedAt       DateTime     @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+  /// Set when a newer upload of the same type replaces this one. History is kept, not deleted.
+  supersededAt     DateTime?    @map("superseded_at") @db.Timestamptz(3)
+
+  claim      Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  uploadedBy User  @relation(fields: [uploadedById], references: [id])
+
+  @@index([claimId, docType])
+  @@map("claim_documents")
+}
+
+model ClaimStatusHistory {
+  id          String       @id @default(uuid()) @db.Uuid
+  claimId     String       @map("claim_id") @db.Uuid
+  fromStatus  ClaimStatus? @map("from_status")
+  toStatus    ClaimStatus  @map("to_status")
+  /// Null means the system made the change (auto-rejection, payment webhook).
+  changedById String?      @map("changed_by_id") @db.Uuid
+  reason      String?
+  changedAt   DateTime     @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  claim     Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  changedBy User? @relation(fields: [changedById], references: [id])
+
+  @@index([claimId, changedAt])
+  @@map("claim_status_history")
+}
+
+/// An officer's request for more information, answered by the claimant re-uploading documents.
+model InfoRequest {
+  id            String    @id @default(uuid()) @db.Uuid
+  claimId       String    @map("claim_id") @db.Uuid
+  requestedById String    @map("requested_by_id") @db.Uuid
+  message       String
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  resolvedAt    DateTime? @map("resolved_at") @db.Timestamptz(3)
+
+  claim       Claim @relation(fields: [claimId], references: [id], onDelete: Cascade)
+  requestedBy User  @relation(fields: [requestedById], references: [id])
+
+  @@index([claimId])
+  @@map("info_requests")
+}
+
+model Payout {
+  id                String       @id @default(uuid()) @db.Uuid
+  /// One payout per claim: a second approval cannot create a second payout row.
+  claimId           String       @unique @map("claim_id") @db.Uuid
+  policyId          String       @map("policy_id") @db.Uuid
+  amountMinor       BigInt       @map("amount_minor")
+  currency          String       @db.Char(3)
+  /// Sent to the provider on every attempt; the provider returns the first result for a repeated key.
+  idempotencyKey    String       @unique @map("idempotency_key")
+  status            PayoutStatus @default(PENDING)
+  providerReference String?      @unique @map("provider_reference")
+  attempts          Int          @default(0)
+  lastError         String?      @map("last_error")
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  confirmedAt       DateTime?    @map("confirmed_at") @db.Timestamptz(3)
+
+  claim  Claim  @relation(fields: [claimId], references: [id])
+  policy Policy @relation(fields: [policyId], references: [id])
+
+  @@index([status])
+  @@map("payouts")
+}
+
+/// Every webhook delivery we accepted, keyed by the provider's event id, so redeliveries are no-ops.
+model PaymentWebhookEvent {
+  id              String    @id @default(uuid()) @db.Uuid
+  providerEventId String    @unique @map("provider_event_id")
+  eventType       String    @map("event_type")
+  payload         Json
+  receivedAt      DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt     DateTime? @map("processed_at") @db.Timestamptz(3)
+
+  @@map("payment_webhook_events")
+}
+
+model Notification {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  claimId     String?   @map("claim_id") @db.Uuid
+  type        String
+  title       String
+  body        String
+  readAt      DateTime? @map("read_at") @db.Timestamptz(3)
+  /// null = email not attempted (no provider configured); SENT / FAILED otherwise.
+  emailStatus String?   @map("email_status")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User   @relation(fields: [userId], references: [id])
+  claim Claim? @relation(fields: [claimId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@map("notifications")
+}
+
+/// Append-only. Application code only ever inserts; a database trigger rejects UPDATE/DELETE.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// Null means a system action (webhook, auto-rejection).
+  actorId    String?  @map("actor_id") @db.Uuid
+  actorRole  String   @map("actor_role")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  requestId  String?  @map("request_id")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([createdAt])
+  @@map("audit_log")
+}

@@ -1,0 +1,44 @@
+import type { AnnuityDirectory, AnnuityPolicyDetails } from "@/server/annuity/directory";
+import type { Dependencies } from "@/server/container";
+import { createLogger } from "@/server/logger";
+import type { FileStorage } from "@/server/storage/file-storage";
+import { testDb } from "./db";
+
+export class FakeStorage implements FileStorage {
+  readonly files = new Map<string, Buffer>();
+  /** Set to make the nth upload fail (1 = the first). */
+  failOnPut = 0;
+  private puts = 0;
+
+  async put(key: string, bytes: Buffer) {
+    if (++this.puts === this.failOnPut) throw new Error("storage is down");
+    this.files.set(key, bytes);
+  }
+  async remove(keys: string[]) {
+    keys.forEach((k) => this.files.delete(k));
+  }
+}
+
+/** Stands in for the annuity platform. Throws for a policy it was not given, as if it were down. */
+export class FakeDirectory implements AnnuityDirectory {
+  readonly policies = new Map<string, AnnuityPolicyDetails>();
+
+  async getPolicy(policyId: string) {
+    const details = this.policies.get(policyId);
+    if (!details) throw new Error("annuity platform is down");
+    return details;
+  }
+}
+
+export const NOW = new Date("2026-12-20T12:00:00Z");
+
+export function fakeDependencies(overrides: Partial<Dependencies> = {}): Dependencies {
+  return {
+    prisma: testDb(),
+    storage: new FakeStorage(),
+    directory: new FakeDirectory(),
+    logger: createLogger({ level: "silent" }),
+    clock: () => NOW,
+    ...overrides,
+  };
+}

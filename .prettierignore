@@ -1,0 +1,9 @@
+src/generated
+pnpm-lock.yaml
+supabase/.temp
+.agents
+.claude
+.windsurf
+pnpm-workspace.yaml
+supabase/config.jsonc
+prisma/migrations

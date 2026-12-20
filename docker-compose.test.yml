@@ -1,0 +1,17 @@
+# Disposable Postgres for integration tests. CI uses an equivalent service container.
+services:
+  postgres-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: lifecore
+      POSTGRES_PASSWORD: lifecore
+      POSTGRES_DB: lifecore_test
+    ports:
+      - "54333:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lifecore -d lifecore_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20

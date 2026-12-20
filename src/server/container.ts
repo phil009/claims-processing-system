@@ -1,0 +1,58 @@
+import "server-only";
+import { createHttpAnnuityDirectory, type AnnuityDirectory } from "./annuity/directory";
+import { getPrisma } from "./db";
+import { serverEnv } from "./env";
+import { logger, type Logger } from "./logger";
+import { createRepositories, type Repositories, type UnitOfWork } from "./repositories";
+import { createAnnuityEventsService } from "./services/annuity-events.service";
+import { createClaimFilingService } from "./services/claim-filing.service";
+import { createClaimQueryService } from "./services/claim-query.service";
+import { createUserService } from "./services/user.service";
+import type { FileStorage } from "./storage/file-storage";
+import { createSupabaseStorage } from "./storage/supabase-storage";
+import type { PrismaClient } from "@/generated/prisma/client";
+
+/** Everything outside the application, so tests can replace it. */
+export interface Dependencies {
+  prisma: PrismaClient;
+  storage: FileStorage;
+  directory: AnnuityDirectory;
+  logger: Logger;
+  clock: () => Date;
+}
+
+/** Composition root: the only place that wires implementations together. Tests call it with fakes. */
+export function createContainer({ prisma, ...external }: Dependencies) {
+  const repos = createRepositories(prisma);
+  const uow: UnitOfWork = (work) => prisma.$transaction((tx) => work(createRepositories(tx)));
+  const shared = { ...external, repos, uow };
+  return {
+    repos,
+    services: {
+      claimQueries: createClaimQueryService({ claims: repos.claims }),
+      claimFiling: createClaimFilingService(shared),
+      annuityEvents: createAnnuityEventsService(shared),
+      users: createUserService({ users: repos.users }),
+    },
+  };
+}
+
+export type Container = ReturnType<typeof createContainer>;
+export type Services = Container["services"];
+export type { Repositories };
+
+let container: Container | undefined;
+
+export function getContainer(): Container {
+  if (!container) {
+    const env = serverEnv();
+    container = createContainer({
+      prisma: getPrisma(),
+      storage: createSupabaseStorage(),
+      directory: createHttpAnnuityDirectory({ baseUrl: env.ANNUITY_API_URL, secret: env.CLAIMS_API_SECRET }),
+      logger,
+      clock: () => new Date(),
+    });
+  }
+  return container;
+}
