@@ -212,6 +212,18 @@ async function main() {
       end: "2037-05-01",
       bene: amaka,
     },
+    // Left without a claim, to file one in a demo. The end-to-end test uses it too.
+    {
+      no: "LC-TL-100010",
+      holder: "Halima Musa",
+      dob: "1961-06-21",
+      product: "TERM_LIFE",
+      status: "ACTIVE",
+      sum: 8_000_000n,
+      start: "2016-09-01",
+      end: "2036-09-01",
+      bene: fatima,
+    },
   ] as const;
 
   const policies: Record<string, string> = {};
