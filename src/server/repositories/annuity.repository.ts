@@ -62,14 +62,22 @@ export function createAnnuityRepository(db: Db) {
       return (await db.deathSettlement.count({ where: { policyId, detailsFetchedAt: null } })) > 0;
     },
 
-    async listAwaitingDetails(take: number): Promise<string[]> {
+    /** Settlements still without names whose next try is due, those never tried first. */
+    async listAwaitingDetails(take: number, now: Date): Promise<{ policyId: string; attempts: number }[]> {
       const rows = await db.deathSettlement.findMany({
-        where: { detailsFetchedAt: null },
-        select: { policyId: true },
-        orderBy: { receivedAt: "asc" },
+        where: { detailsFetchedAt: null, OR: [{ detailsRetryAt: null }, { detailsRetryAt: { lte: now } }] },
+        select: { policyId: true, detailsAttempts: true },
+        orderBy: [{ detailsRetryAt: { sort: "asc", nulls: "first" } }, { receivedAt: "asc" }],
         take,
       });
-      return rows.map((r) => r.policyId);
+      return rows.map((r) => ({ policyId: r.policyId, attempts: r.detailsAttempts }));
+    },
+
+    async recordLookupFailure(policyId: string, attempts: number, retryAt: Date): Promise<void> {
+      await db.deathSettlement.update({
+        where: { policyId },
+        data: { detailsAttempts: attempts, detailsRetryAt: retryAt },
+      });
     },
 
     /** Fills in names. Only touches people already known from the event, and never their shares. */
@@ -82,7 +90,10 @@ export function createAnnuityRepository(db: Db) {
       for (const { id, fullName, relationship } of details.beneficiaries) {
         await db.beneficiary.updateMany({ where: { id, policyId }, data: { fullName, relationship } });
       }
-      await db.deathSettlement.update({ where: { policyId }, data: { detailsFetchedAt: fetchedAt } });
+      await db.deathSettlement.update({
+        where: { policyId },
+        data: { detailsFetchedAt: fetchedAt, detailsRetryAt: null },
+      });
     },
   };
 }

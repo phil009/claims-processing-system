@@ -11,9 +11,11 @@
  */
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createClient } from "@supabase/supabase-js";
 import { PrismaClient, type ClaimStatus, type Role } from "../src/generated/prisma/client";
+import { databaseTls } from "../src/server/database-connection";
 import { notificationFor } from "../src/server/domain/notification";
 import { assertSeedTarget } from "./seed-guard";
 
@@ -28,7 +30,23 @@ function requireEnv(name: string): string {
   return value;
 }
 
-const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: DATABASE_URL }) });
+/** DATABASE_CA_CERT holds the certificate itself; for scripts run by hand it may also be its path. */
+function caCertificate(): string | undefined {
+  const value = process.env["DATABASE_CA_CERT"];
+  if (!value || value.includes("BEGIN CERTIFICATE")) return value || undefined;
+  if (!existsSync(value)) throw new Error("Seed: DATABASE_CA_CERT is neither a certificate nor a file.");
+  return readFileSync(value, "utf8");
+}
+
+// Checked before connecting to anything: the seed empties every table.
+assertSeedTarget(DATABASE_URL, SUPABASE_URL, {
+  target: process.env["SEED_TARGET"],
+  projectRef: process.env["SEED_PROJECT_REF"],
+});
+
+const prisma = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: DATABASE_URL, ssl: databaseTls(DATABASE_URL, caCertificate()) }),
+});
 const supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
@@ -103,7 +121,6 @@ async function resetApplicationData() {
 // ---------------------------------------------------------------- main
 
 async function main() {
-  assertSeedTarget(DATABASE_URL, SUPABASE_URL);
   console.log("Seeding LifeCore Claims demo data…");
   await resetApplicationData();
   await clearStoredDocuments();

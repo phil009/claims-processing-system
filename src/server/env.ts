@@ -15,6 +15,8 @@ const optionalSecret = z.preprocess((v) => (v === "" ? undefined : v), z.string(
 const serverEnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.url(),
+  /** The database server's certificate authority, as text. Required in practice for Supabase. */
+  DATABASE_CA_CERT: z.preprocess((v) => (v === "" ? undefined : v), z.string().min(100).optional()),
   NEXT_PUBLIC_SUPABASE_URL: z.url(),
   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: z.string().min(20),
   /** Service-role / secret key. Server only: used for storage signing and admin user management. */

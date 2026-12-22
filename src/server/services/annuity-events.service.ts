@@ -1,13 +1,18 @@
+import { randomUUID } from "node:crypto";
 import type { AnnuityDirectory } from "../annuity/directory";
 import type { AnnuityEvent } from "../annuity/events";
 import { claimScopeFor, requireRole } from "../domain/access-policy";
 import { STAFF_ROLES, systemActor, type UserActor } from "../domain/actor";
 import { NotFoundError, UnavailableError } from "../domain/errors";
+import { nextLookupAt } from "../domain/lookup-backoff";
 import type { Logger } from "../logger";
 import type { Repositories, UnitOfWork } from "../repositories";
 
 const annuityPlatform = systemActor("annuity-webhook");
 const LOOKUPS_PER_RUN = 20;
+const LOOKUP_JOB = "annuity-lookups";
+/** Longer than a run can take (20 lookups that time out after 5 s each), so runs never overlap. */
+const LOOKUP_LEASE_MS = 3 * 60_000;
 
 export function createAnnuityEventsService(deps: {
   repos: Repositories;
@@ -66,16 +71,35 @@ export function createAnnuityEventsService(deps: {
 
     /**
      * Looks up names for settlements that do not have them yet. Runs after an event is saved, never
-     * as part of it, so the annuity platform being down cannot lose a claim. Whatever fails is tried
-     * again next time.
+     * as part of it, so the annuity platform being down cannot lose a claim.
+     *
+     * Every event starts a run, so a run must be cheap when there is nothing to do and must not pile
+     * onto the annuity platform: only one runs at a time (across server instances), each policy that
+     * fails waits longer before its next try, and a run stops at the first failure, since the
+     * platform is then likely down for the rest too.
      */
     async fetchMissingDetails(): Promise<void> {
-      for (const policyId of await repos.annuity.listAwaitingDetails(LOOKUPS_PER_RUN)) {
-        try {
-          await fetchDetails(policyId);
-        } catch (err) {
-          logger.warn({ err, policyId }, "annuity lookup failed; will retry");
+      const holder = randomUUID();
+      const started = clock();
+      const until = new Date(started.getTime() + LOOKUP_LEASE_MS);
+      if (!(await repos.leases.acquire(LOOKUP_JOB, holder, until, started))) return;
+      try {
+        for (const { policyId, attempts } of await repos.annuity.listAwaitingDetails(
+          LOOKUPS_PER_RUN,
+          started,
+        )) {
+          try {
+            await fetchDetails(policyId);
+          } catch (err) {
+            const failed = attempts + 1;
+            const retryAt = nextLookupAt(failed, clock());
+            await repos.annuity.recordLookupFailure(policyId, failed, retryAt);
+            logger.warn({ err, policyId, attempts: failed, retryAt }, "annuity lookup failed; will retry");
+            break;
+          }
         }
+      } finally {
+        await repos.leases.release(LOOKUP_JOB, holder);
       }
     },
 

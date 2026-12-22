@@ -2,6 +2,7 @@ import type { Db } from "../db";
 import { createAnnuityRepository } from "./annuity.repository";
 import { createAuditRepository } from "./audit.repository";
 import { createClaimRepository } from "./claim.repository";
+import { createJobLeaseRepository } from "./job-lease.repository";
 import { createNotificationRepository } from "./notification.repository";
 import { createPayoutRepository } from "./payout.repository";
 import { createPolicyRepository } from "./policy.repository";
@@ -16,6 +17,7 @@ export function createRepositories(db: Db) {
     payouts: createPayoutRepository(db),
     notifications: createNotificationRepository(db),
     audit: createAuditRepository(db),
+    leases: createJobLeaseRepository(db),
   };
 }
 
