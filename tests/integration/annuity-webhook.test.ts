@@ -4,12 +4,13 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { claimRaised, IDS, paymentSettled, POLICY_NUMBER, policyDetails } from "../fixtures/annuity-events";
 import { createUser, resetDb, testDb } from "../helpers/db";
-import { FakeDirectory, fakeDependencies } from "../helpers/fakes";
+import { FakeDirectory, fakeDependencies, NOW } from "../helpers/fakes";
 
 const SECRET = "test-annuity-webhook-secret-0123456789";
 process.env.ANNUITY_WEBHOOK_SECRET = SECRET;
 
 let directory = new FakeDirectory();
+let now = NOW;
 let afterResponse: (() => Promise<void>)[] = [];
 
 vi.mock("next/server", async (importOriginal) => ({
@@ -18,10 +19,14 @@ vi.mock("next/server", async (importOriginal) => ({
 }));
 vi.mock("@/server/container", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/server/container")>();
-  return { ...actual, getContainer: () => actual.createContainer(fakeDependencies({ directory })) };
+  return {
+    ...actual,
+    getContainer: () => actual.createContainer(fakeDependencies({ directory, clock: () => now })),
+  };
 });
 
 const { POST } = await import("@/app/api/webhooks/annuity/route");
+const { getContainer } = await import("@/server/container");
 
 async function send(event: unknown, headers: Record<string, string> = {}) {
   const body = typeof event === "string" ? event : JSON.stringify(event);
@@ -39,11 +44,19 @@ async function send(event: unknown, headers: Record<string, string> = {}) {
 const runAfterResponse = async () => {
   for (const work of afterResponse.splice(0)) await work();
 };
+/** A second policy, and a lease holder that is not this test's. */
+const OTHER = {
+  policy: "0193b0a0-0000-7000-8000-0000000000f1",
+  beneficiary: "0193b0a0-0000-7000-8000-0000000000f2",
+  holder: "0193b0a0-0000-7000-8000-0000000000f3",
+};
+const later = (minutes: number) => (now = new Date(now.getTime() + minutes * 60_000));
 const settlement = () => testDb().deathSettlement.findUnique({ where: { policyId: IDS.policy } });
 
 beforeEach(async () => {
   await resetDb();
   directory = new FakeDirectory();
+  now = NOW;
   afterResponse = [];
 });
 
@@ -126,12 +139,88 @@ describe("looking up names", () => {
   it("loses nothing while the annuity platform is down, and catches up later", async () => {
     expect((await send(claimRaised())).status).toBe(200);
     await runAfterResponse();
-    expect((await settlement())!.detailsFetchedAt).toBeNull();
+    expect(await settlement()).toMatchObject({ detailsFetchedAt: null, detailsAttempts: 1 });
 
     directory.policies.set(IDS.policy, policyDetails);
+    later(60);
     await send(paymentSettled()); // any later event triggers another try
     await runAfterResponse();
+    expect(await settlement()).toMatchObject({ detailsAttempts: 1, detailsRetryAt: null });
     expect((await settlement())!.detailsFetchedAt).not.toBeNull();
+  });
+});
+
+describe("retrying name lookups", () => {
+  const run = () => getContainer().services.annuityEvents.fetchMissingDetails();
+
+  it("waits longer after each failure instead of retrying on every event", async () => {
+    await send(claimRaised());
+    await runAfterResponse();
+    expect(directory.calls).toHaveLength(1);
+
+    for (let i = 0; i < 5; i++) await run(); // a burst of events within the minute
+    expect(directory.calls).toHaveLength(1);
+
+    later(60);
+    await run();
+    expect(directory.calls).toHaveLength(2);
+    expect((await settlement())!.detailsRetryAt).toEqual(new Date(now.getTime() + 2 * 60_000));
+  });
+
+  it("stops a run at the first failure, leaving the rest for the next", async () => {
+    await send(claimRaised());
+    await send(
+      claimRaised(
+        {
+          policyNumber: "LCA-2026-000999",
+          beneficiaries: [{ id: OTHER.beneficiary, shareBps: 10_000 }],
+        },
+        { policyId: OTHER.policy },
+      ),
+    );
+    afterResponse = [];
+    await run();
+    expect(directory.calls).toEqual([IDS.policy]);
+    expect(await testDb().deathSettlement.findUnique({ where: { policyId: OTHER.policy } })).toMatchObject({
+      detailsAttempts: 0,
+    });
+
+    await run(); // the first is now waiting, so the second gets its turn
+    expect(directory.calls).toEqual([IDS.policy, OTHER.policy]);
+  });
+
+  it("never runs twice at once, so overlapping events cause one lookup", async () => {
+    await send(claimRaised());
+    afterResponse = [];
+    directory.policies.set(IDS.policy, policyDetails);
+    let answer!: () => void;
+    directory.hold = new Promise((resolve) => (answer = resolve));
+
+    const first = run();
+    await vi.waitUntil(() => directory.calls.length === 1);
+    await Promise.all([run(), run(), run()]);
+    answer();
+    await first;
+
+    expect(directory.calls).toHaveLength(1);
+    expect((await settlement())!.detailsFetchedAt).not.toBeNull();
+    expect(await testDb().jobLease.count()).toBe(0);
+  });
+
+  it("takes over from a run that died without letting go", async () => {
+    await send(claimRaised());
+    afterResponse = [];
+    directory.policies.set(IDS.policy, policyDetails);
+    await testDb().jobLease.create({
+      data: { name: "annuity-lookups", holder: OTHER.holder, heldUntil: new Date(now.getTime() + 60_000) },
+    });
+
+    await run();
+    expect(directory.calls).toHaveLength(0);
+
+    later(1);
+    await run();
+    expect(directory.calls).toHaveLength(1);
   });
 });
 

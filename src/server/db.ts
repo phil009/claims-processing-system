@@ -1,6 +1,7 @@
 import "server-only";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/generated/prisma/client";
+import { databaseTls } from "./database-connection";
 import { serverEnv } from "./env";
 
 /** A client usable inside or outside a transaction. Repositories accept this. */
@@ -9,7 +10,11 @@ export type Db = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$trans
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 function createClient(): PrismaClient {
-  const adapter = new PrismaPg({ connectionString: serverEnv().DATABASE_URL });
+  const { DATABASE_URL, DATABASE_CA_CERT } = serverEnv();
+  const adapter = new PrismaPg({
+    connectionString: DATABASE_URL,
+    ssl: databaseTls(DATABASE_URL, DATABASE_CA_CERT),
+  });
   // Query logging is deliberately off: query parameters can contain personal data.
   return new PrismaClient({
     adapter,

@@ -26,8 +26,14 @@ export class FakeStorage implements FileStorage {
 /** Stands in for the annuity platform. Throws for a policy it was not given, as if it were down. */
 export class FakeDirectory implements AnnuityDirectory {
   readonly policies = new Map<string, AnnuityPolicyDetails>();
+  /** Every policy asked for, in order. */
+  readonly calls: string[] = [];
+  /** Set to hold every answer until it resolves. */
+  hold: Promise<void> | undefined;
 
   async getPolicy(policyId: string) {
+    this.calls.push(policyId);
+    await this.hold;
     const details = this.policies.get(policyId);
     if (!details) throw new Error("annuity platform is down");
     return details;

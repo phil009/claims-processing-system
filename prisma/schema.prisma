@@ -217,6 +217,10 @@ model DeathSettlement {
   receivedAt                   DateTime     @default(now()) @map("received_at") @db.Timestamptz(3)
   /// When names were fetched from the annuity platform. Null means the lookup is still to be done.
   detailsFetchedAt             DateTime?    @map("details_fetched_at") @db.Timestamptz(3)
+  /// Failed lookups so far. Each one doubles the wait before the next.
+  detailsAttempts              Int          @default(0) @map("details_attempts")
+  /// Not looked up again before this. Null means as soon as possible.
+  detailsRetryAt               DateTime?    @map("details_retry_at") @db.Timestamptz(3)
 
   policy Policy       @relation(fields: [policyId], references: [id])
   event  AnnuityEvent @relation(fields: [eventId], references: [id])
@@ -384,4 +388,14 @@ model AuditLog {
   @@index([actorId, createdAt])
   @@index([createdAt])
   @@map("audit_log")
+}
+
+/// Background jobs that must not overlap, even across server instances. A run holds its row until
+/// `heldUntil`; one that crashes is taken over when that passes.
+model JobLease {
+  name      String   @id
+  holder    String   @db.Uuid
+  heldUntil DateTime @map("held_until") @db.Timestamptz(3)
+
+  @@map("job_leases")
 }

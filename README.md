@@ -154,6 +154,29 @@ need the annuity platform.
 
 </details>
 
+## Hosting
+
+The app runs on Vercel with its own Supabase project. It never shares a database with the annuity platform.
+
+**The database connection is always verified.** A database on this machine needs no TLS. Any other must
+present a certificate signed by `DATABASE_CA_CERT`, which holds the certificate's text, downloaded from the
+Supabase dashboard. TLS options in `DATABASE_URL` (such as `sslmode`) are refused, because the driver would
+let them switch verification off.
+
+**Vercel deploys but does not migrate.** Put the hosted values in `.env.hosted` (git ignores it), then:
+
+```bash
+pnpm db:deploy:hosted       # DIRECT_URL: session pooler, port 5432, nothing after the database name
+pnpm db:seed:hosted         # needs SEED_TARGET=hosted and SEED_PROJECT_REF, see below
+```
+
+The seed empties every table. On a hosted project it runs only when `SEED_TARGET=hosted` is set and
+`SEED_PROJECT_REF` names the project that both `DATABASE_URL` and `NEXT_PUBLIC_SUPABASE_URL` belong to.
+
+**Name lookups are rationed.** Every event from the annuity platform starts a lookup run. Only one runs
+at a time, across all server instances. A run stops at the first failure, and each policy that fails waits
+longer before its next try: from a minute to at most six hours. Staff can retry a claim's lookup at any time.
+
 ## Tests
 
 | Kind        | Covers                                                                  | Command                                    |
@@ -189,7 +212,8 @@ GitHub Actions runs all of this, with formatting, lint, type checks and the buil
 
 ## Known limits
 
-- **The app is not hosted**, so there is no deployment pipeline.
+- **There is no deployment pipeline.** CI checks every pull request; Vercel deploys `main`, and migrations
+  are run by hand.
 - **No bank details are collected.** A real system would collect and verify the beneficiary's account.
 - **There is no scheduler.** Unsent payments and emails go out with the next change, or when staff retry a
   payment.
